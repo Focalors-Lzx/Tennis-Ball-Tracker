@@ -1,0 +1,9 @@
+.DS_Store
+__pycache__/
+.venv/
+.idea/
+output/
+output/frames/
+models/yolo5_last.pt
+input/*.mp4
+*.pt
