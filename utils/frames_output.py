@@ -14,6 +14,7 @@ def frames_output(
     court_keypoints_norm=None,
     court_trajectory_norm=None,
     hit_events=None,
+    bounce_events=None,
     speed_events=None,
 ):
     annotated_frames = []
@@ -22,6 +23,9 @@ def frames_output(
     hit_lookup = {}
     if hit_events:
         hit_lookup = {event.frame: event for event in hit_events}
+    bounce_lookup = {}
+    if bounce_events:
+        bounce_lookup = {event.frame: event for event in bounce_events}
     speed_lookup = {}
     if speed_events:
         speed_lookup = {event.frame: event for event in speed_events}
@@ -71,6 +75,19 @@ def frames_output(
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.6,
                 (0, 0, 255),
+                2,
+            )
+        if frame_index in bounce_lookup:
+            event = bounce_lookup[frame_index]
+            bounce_point = (int(event.x), int(event.y))
+            cv2.circle(frame, bounce_point, 8, (255, 0, 0), 2)
+            cv2.putText(
+                frame,
+                "B",
+                (bounce_point[0] + 6, bounce_point[1] - 6),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.6,
+                (255, 0, 0),
                 2,
             )
         if frame_index in speed_lookup:

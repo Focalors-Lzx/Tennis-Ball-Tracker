@@ -5,6 +5,7 @@ from typing import List, Optional, Tuple
 import math
 
 from constant import DOUBLE_LINE_WIDTH, HALF_COURT_LINE_HEIGHT
+from utils.velocity_plot import compute_interval_velocities, smooth_velocity_series
 Point = Tuple[float, float]
 
 
@@ -23,6 +24,13 @@ class SpeedEvent:
     avg_speed_mps: float
     avg_p1_mps: float
     avg_p2_mps: float
+
+
+@dataclass(frozen=True)
+class BounceEvent:
+    frame: int
+    x: float
+    y: float
 
 
 def detect_hits_by_vertical_flip(
@@ -173,3 +181,95 @@ def compute_hit_speeds(
         )
 
     return speeds
+
+
+def detect_bounces_by_velocity(
+    hits: List[HitEvent],
+    trajectory_norm: List[Optional[Point]],
+    centers: List[Optional[Point]],
+    fps: float,
+    median_window: int = 7,
+    mean_window: int = 5,
+    spike_ratio: float = 3.0,
+    spike_threshold: float = 5.0,
+) -> List[BounceEvent]:
+    bounces: List[BounceEvent] = []
+    if fps <= 0:
+        return bounces
+
+    mid_frames, speeds, _, vy_list = compute_interval_velocities(trajectory_norm, fps)
+    if len(speeds) < 6:
+        return bounces
+    speeds = smooth_velocity_series(
+        speeds,
+        median_window=median_window,
+        mean_window=mean_window,
+        spike_ratio=spike_ratio,
+    )
+
+    last_bounce_frame = -9999
+    hit_frames = [hit.frame for hit in hits]
+    segment_bounds: List[Tuple[int, int]] = []
+    if hit_frames:
+        segment_bounds.append((0, hit_frames[0]))
+        for seg_idx in range(1, len(hit_frames)):
+            segment_bounds.append((hit_frames[seg_idx - 1], hit_frames[seg_idx]))
+        segment_bounds.append((hit_frames[-1], len(centers) - 1))
+    else:
+        segment_bounds.append((0, len(centers) - 1))
+
+    for seg_start, seg_end in segment_bounds:
+        if seg_end <= seg_start:
+            continue
+
+        seg_indices: List[int] = [
+            i
+            for i, mf in enumerate(mid_frames)
+            if seg_start <= mf <= seg_end
+        ]
+        if not seg_indices:
+            continue
+
+        seg_vy = [vy_list[i] for i in seg_indices]
+        avg_vy = sum(seg_vy) / len(seg_vy)
+        if avg_vy == 0:
+            continue
+
+        for i in seg_indices:
+            center_speed = speeds[i]
+            prev_indices = [j for j in seg_indices if i - 3 <= j < i]
+            if not prev_indices:
+                continue
+            prev_speeds = [speeds[j] for j in prev_indices]
+
+            if avg_vy > 0:
+                # Speed drop: current below threshold, any of previous 1-3 above threshold.
+                is_spike = center_speed < spike_threshold and any(
+                    s > spike_threshold for s in prev_speeds
+                )
+            else:
+                # Speed increase: current above threshold, any of previous 1-3 below threshold.
+                is_spike = center_speed > spike_threshold and any(
+                    s < spike_threshold for s in prev_speeds
+                )
+            if not is_spike:
+                continue
+
+            frame = int(math.floor(mid_frames[i] + 0.5))
+            if frame < 0 or frame >= len(centers):
+                continue
+            if any(0 <= frame - hf <= 10 for hf in hit_frames):
+                continue
+            if frame - last_bounce_frame <= 10:
+                continue
+            point = centers[frame]
+            if point is None:
+                continue
+            x, y = point
+            if not (math.isfinite(x) and math.isfinite(y)):
+                continue
+            bounces.append(BounceEvent(frame=frame, x=float(x), y=float(y)))
+            last_bounce_frame = frame
+            break
+
+    return bounces
